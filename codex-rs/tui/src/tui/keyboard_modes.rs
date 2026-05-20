@@ -152,24 +152,35 @@ fn tmux_session_detected(tmux: Option<&str>, tmux_pane: Option<&str>) -> bool {
 fn tmux_should_enable_modify_other_keys() -> bool {
     tmux_should_enable_modify_other_keys_for(
         running_in_tmux_session(),
+        read_tmux_extended_keys().as_deref(),
         read_tmux_extended_keys_format().as_deref(),
     )
 }
 
 fn tmux_should_enable_modify_other_keys_for(
     running_in_tmux_session: bool,
+    extended_keys: Option<&str>,
     extended_keys_format: Option<&str>,
 ) -> bool {
-    // If tmux cannot be queried, still request mode 2; otherwise csi-u panes
-    // can stay in VT10x. Explicit xterm format is avoided because crossterm
-    // does not parse tmux's xterm-style extended-key sequences as Enter.
-    running_in_tmux_session && matches!(extended_keys_format, Some("csi-u") | None)
+    // Only request xterm modifyOtherKeys when tmux is configured to accept the
+    // request and report keys in the CSI-u format that crossterm parses.
+    running_in_tmux_session
+        && matches!(extended_keys, Some("on") | Some("always"))
+        && matches!(extended_keys_format, Some("csi-u"))
+}
+
+fn read_tmux_extended_keys() -> Option<String> {
+    read_tmux_option("extended-keys", "#{extended-keys}")
 }
 
 fn read_tmux_extended_keys_format() -> Option<String> {
+    read_tmux_option("extended-keys-format", "#{extended-keys-format}")
+}
+
+fn read_tmux_option(option: &str, format: &str) -> Option<String> {
     for args in [
-        ["display-message", "-p", "#{extended-keys-format}"],
-        ["show-options", "-gqv", "extended-keys-format"],
+        ["display-message", "-p", format],
+        ["show-options", "-gqv", option],
     ] {
         let output = std::process::Command::new("tmux")
             .args(args)
@@ -371,24 +382,45 @@ mod tests {
     }
 
     #[test]
-    fn tmux_modify_other_keys_requests_csi_u_or_unknown_format() {
+    fn tmux_modify_other_keys_requires_enabled_csi_u() {
         assert!(tmux_should_enable_modify_other_keys_for(
             /*running_in_tmux_session*/ true,
+            Some("on"),
             Some("csi-u")
         ));
         assert!(tmux_should_enable_modify_other_keys_for(
-            /*running_in_tmux_session*/ true, /*extended_keys_format*/ None
+            /*running_in_tmux_session*/ true,
+            Some("always"),
+            Some("csi-u")
         ));
         assert!(!tmux_should_enable_modify_other_keys_for(
             /*running_in_tmux_session*/ true,
+            Some("off"),
+            Some("csi-u")
+        ));
+        assert!(!tmux_should_enable_modify_other_keys_for(
+            /*running_in_tmux_session*/ true,
+            /*extended_keys*/ None,
+            Some("csi-u")
+        ));
+        assert!(!tmux_should_enable_modify_other_keys_for(
+            /*running_in_tmux_session*/ true,
+            Some("on"),
+            /*extended_keys_format*/ None
+        ));
+        assert!(!tmux_should_enable_modify_other_keys_for(
+            /*running_in_tmux_session*/ true,
+            Some("on"),
             Some("xterm")
         ));
         assert!(!tmux_should_enable_modify_other_keys_for(
             /*running_in_tmux_session*/ true,
+            Some("on"),
             Some("")
         ));
         assert!(!tmux_should_enable_modify_other_keys_for(
             /*running_in_tmux_session*/ false,
+            Some("on"),
             Some("csi-u")
         ));
     }
